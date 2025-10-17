@@ -1,0 +1,207 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Coordinate Plane Shooter — Butterfly Edition</title><style>:root{--bg:#000;--grid:rgba(255,255,255,.7);--axis:#fff;--hint:rgba(255,255,255,.12);--good:#7ef59e;--bad:#ff6b6b;--muted:rgba(255,255,255,.85)}html,body{height:100%;margin:0;background:var(--bg);color:var(--muted);font-family:Inter,system-ui,Arial} .wrap{max-width:820px;margin:10px auto;padding:10px} header{display:flex;justify-content:space-between;align-items:center} h1{color:var(--axis);margin:0;font-size:18px} .badge{padding:6px 10px;border-radius:8px;background:transparent;color:var(--muted);font-weight:700;border:1px solid rgba(255,255,255,0.04)} canvas{display:block;margin:14px auto;border-radius:6px;background:var(--bg);box-shadow:0 12px 24px rgba(0,0,0,.6);max-width:100%} .controls{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap} #equationInput{padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.08);background:#071018;color:var(--muted);width:320px} #submitBtn{padding:8px 12px;border-radius:8px;border:none;background:var(--axis);color:#000;cursor:pointer;font-weight:700} #message{min-height:26px;font-weight:700;margin-left:6px} .centerScreen{position:fixed;inset:0;display:grid;place-items:center;background:#000} .titleBox{color:var(--axis);text-align:center;padding:18px;border-radius:10px} .startBtn{margin-top:12px;padding:10px 16px;border-radius:10px;border:none;background:var(--axis);color:#000;font-weight:800;cursor:pointer} .instr{color:var(--muted);margin-top:8px;font-size:13px} @media(max-width:700px){#equationInput{width:88%}}</style></head><body>
+<!-- Title screen -->
+<div id="titleScreen" class="centerScreen"><div class="titleBox"><h2 style="margin:0 0 6px 0">Coordinate Plane Shooter — Butterfly Edition</h2><div class="instr">Type the equation of the line to zap butterflies. Use <code>y = mx + b</code>, <code>x = c</code>, or <code>y = c</code>. 5 correct → level up. 3 misses reveals answer.</div><button id="startBtn" class="startBtn">Start Game</button></div></div>
+
+<div class="wrap" id="gameWrap" style="display:none">
+  <header><h1>Coordinate Plane Shooter</h1><div style="display:flex;gap:8px;align-items:center"><div class="badge">Score: <span id="score">0</span></div><div class="badge">Level: <span id="level">1</span></div><div class="badge">Correct: <span id="correctCount">0</span>/<span id="toLevel">5</span></div></div></header>
+  <canvas id="game" width="700" height="600" aria-label="Coordinate plane shooter"></canvas>
+  <div class="controls"><input id="equationInput" placeholder="e.g. y = 2x + 1  or  x = -3  or  y = 4"/><button id="submitBtn">Fire</button><div id="message" aria-live="polite"></div></div>
+</div>
+
+<script>
+// PART1: core setup, assets, parsing, UI hook-ups (compact)
+const startBtn=document.getElementById('startBtn'), titleScreen=document.getElementById('titleScreen'), gameWrap=document.getElementById('gameWrap');
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+const W=canvas.width,H=canvas.height;
+const minX=-10,maxX=10,minY=-10,maxY=10,scaleX=W/(maxX-minX),scaleY=H/(maxY-minY);
+function toCanvas(x,y){return [(x-minX)*scaleX, H-(y-minY)*scaleY];}
+
+const eqInput=document.getElementById('equationInput'), submitBtn=document.getElementById('submitBtn'), messageEl=document.getElementById('message');
+const scoreEl=document.getElementById('score'), levelEl=document.getElementById('level'), correctCountEl=document.getElementById('correctCount'), toLevelEl=document.getElementById('toLevel');
+
+let score=0, level=1, correctCount=0, missStreak=0;
+const CORRECT_TO_LEVEL_UP=5; toLevelEl.textContent=CORRECT_TO_LEVEL_UP;
+const FLIES_PER_LINE=4, FLY_SPACING=2.4, BASE_SPEED=1.2;
+function currentSpeed(){return BASE_SPEED*Math.pow(1.45,level-1)}
+function updateUI(){scoreEl.textContent=score;levelEl.textContent=level;correctCountEl.textContent=correctCount}
+
+function rInt(a,b){return Math.floor(Math.random()*(b-a+1))+a}
+function generateRandomLine(){const t=Math.random(); if(t<0.5){const m=rInt(-3,3),b=rInt(-6,6);return{type:'slope',m,b}} else if(t<0.75){return{type:'vertical',c:rInt(-8,8)}} else return{type:'horizontal',c:rInt(-8,8)}}
+
+// embedded butterfly SVG frames (side view, yellow) - compact base64 strings
+const svgUp="<svg xmlns='http://www.w3.org/2000/svg' width='110' height='60' viewBox='0 0 110 60'><g fill='none' fill-rule='evenodd'><ellipse cx='34' cy='14' rx='22' ry='11' fill='#fff4b8' stroke='#f0d86b' stroke-opacity='0.25'/><ellipse cx='54' cy='10' rx='22' ry='11' fill='#fff4b8' stroke='#f0d86b' stroke-opacity='0.25' transform='rotate(-18 54 10)'/><ellipse cx='52' cy='30' rx='14' ry='18' fill='#2b2b2b'/><circle cx='36' cy='28' r='5' fill='#2b2b2b'/><path d='M34 22 C30 16, 24 12, 20 8' stroke='#2b2b2b' stroke-width='1.2' stroke-linecap='round' fill='none'/><ellipse cx='52' cy='30' rx='20' ry='8' fill='rgba(255,240,160,0.06)'/></g></svg>";
+const svgDown="<svg xmlns='http://www.w3.org/2000/svg' width='110' height='60' viewBox='0 0 110 60'><g fill='none' fill-rule='evenodd'><ellipse cx='34' cy='22' rx='22' ry='11' fill='#fff4b8' stroke='#f0d86b' stroke-opacity='0.25'/><ellipse cx='54' cy='22' rx='22' ry='11' fill='#fff4b8' stroke='#f0d86b' stroke-opacity='0.25' transform='rotate(-12 54 22)'/><ellipse cx='52' cy='30' rx='14' ry='18' fill='#2b2b2b'/><circle cx='36' cy='28' r='5' fill='#2b2b2b'/><path d='M34 22 C30 16, 24 12, 20 8' stroke='#2b2b2b' stroke-width='1.2' stroke-linecap='round' fill='none'/><ellipse cx='52' cy='30' rx='20' ry='8' fill='rgba(255,240,160,0.06)'/></g></svg>";
+const imgUp=new Image(), imgDown=new Image(); imgUp.src='data:image/svg+xml;base64,'+btoa(svgUp); imgDown.src='data:image/svg+xml;base64,'+btoa(svgDown);
+
+// particles trail
+let particles=[]; // {x,y,t,life,r,alpha}
+
+// current line and flies
+let currentLine=null, flies=[], wingToggle=true, laserActive=false, laserStart=0, LASER_MS_BASE=450;
+let audioCtx=null; function ensureAudio(){if(!audioCtx)try{audioCtx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){audioCtx=null}}
+
+// zap sound scaled by level (quick/subtle at low levels, grows)
+function playZap(lv){
+ ensureAudio(); if(!audioCtx) return;
+ const now=audioCtx.currentTime;
+ const baseDur=0.12; const dur=baseDur*Math.min(1.8,1+(lv-1)*0.22);
+ const vol=Math.min(1,0.16+(lv-1)*0.07);
+ const o=audioCtx.createOscillator(); o.type='sawtooth'; o.frequency.setValueAtTime(1200*Math.pow(1.08,lv-1),now); o.frequency.exponentialRampToValueAtTime(420,now+dur*0.85);
+ const g=audioCtx.createGain(); g.gain.setValueAtTime(0.0001,now); g.gain.exponentialRampToValueAtTime(vol,now+0.01); g.gain.exponentialRampToValueAtTime(0.0001,now+dur);
+ const bufSize=audioCtx.sampleRate*Math.max(0.05,dur); const noiseBuf=audioCtx.createBuffer(1,bufSize,audioCtx.sampleRate); const data=noiseBuf.getChannelData(0);
+ for(let i=0;i<bufSize;i++) data[i]=(Math.random()*2-1)*(1-i/bufSize);
+ const noise=audioCtx.createBufferSource(); noise.buffer=noiseBuf; const nf=audioCtx.createBiquadFilter(); nf.type='highpass'; nf.frequency.setValueAtTime(800,now);
+ const ng=audioCtx.createGain(); ng.gain.setValueAtTime(vol*0.6,now); ng.gain.exponentialRampToValueAtTime(0.0001,now+dur);
+ o.connect(g); noise.connect(nf); nf.connect(ng); const master=audioCtx.createGain(); master.gain.value=0.9; g.connect(master); ng.connect(master); master.connect(audioCtx.destination);
+ o.start(now); noise.start(now); o.stop(now+dur+0.02); noise.stop(now+dur);
+}
+
+// equation parsing: require horizontal as y=c
+function normalizeInput(s){return s.replace(/\s+/g,'').replace(/\u2212/g,'-').toLowerCase()}
+function parseEquation(input){
+  const s = normalizeInput(input);
+
+  // x = constant → vertical
+  let m = s.match(/^x=([+-]?\d+(\.\d+)?)$/);
+  if(m) return { type: 'vertical', c: parseFloat(m[1]) };
+
+  // y = constant → horizontal
+  m = s.match(/^y=([+-]?\d+(\.\d+)?)$/);
+  if(m) return { type: 'horizontal', c: parseFloat(m[1]) };
+
+  // y = mx + b or y = mx - b
+  m = s.match(/^y=([+-]?\d*\.?\d*)x([+-]\d*\.?\d*)?$/);
+  if(m){
+    let mStr = m[1], bStr = m[2];
+    let mm;
+    if(mStr === '' || mStr === '+') mm = 1;
+    else if(mStr === '-') mm = -1;
+    else mm = parseFloat(mStr);
+    let bb = 0;
+    if(bStr) bb = parseFloat(bStr);
+
+    // if slope is essentially 0, treat as horizontal y = constant
+    if(Math.abs(mm) < 1e-6) {
+      return { type: 'horizontal', c: bb };
+    }
+    return { type: 'slope', m: mm, b: bb };
+  }
+
+  return null;
+}
+function equationToString(line){if(!line) return ''; if(line.type==='vertical') return `x = ${line.c}`; if(line.type==='horizontal') return `y = ${line.c}`; let m=line.m,b=line.b; let mStr=(m===1)?'x':(m===-1)?'-x':`${m}x`; let bStr=''; if(b>0) bStr=` + ${b}`; else if(b<0) bStr=` - ${Math.abs(b)}`; return `y = ${mStr}${bStr}`}
+
+// correctness
+function isCorrect(parsed){if(!parsed||!currentLine) return false; if(parsed.type!==currentLine.type) return false; if(parsed.type==='vertical') return parsed.c===currentLine.c; if(parsed.type==='horizontal') return parsed.c===currentLine.c; return parsed.m===currentLine.m && parsed.b===currentLine.b}
+
+// handle correct/incorrect
+function handleCorrect(){ playZap(level); laserActive=true; laserStart=performance.now(); flies.forEach(f=>{f.alive=false;f.fade=1}); score+=10*level; correctCount+=1; if(correctCount>=CORRECT_TO_LEVEL_UP){level+=1;correctCount=0;score+=30*level; messageEl.style.color='var(--good)'; messageEl.textContent=`✨ Level Up! Now Level ${level}`} else {messageEl.style.color='var(--good)'; messageEl.textContent='🎯 Great Job!'} missStreak=0; updateUI(); const start=performance.now(), dur=400; (function fade(){const t=(performance.now()-start)/dur; flies.forEach(f=>f.fade=Math.max(0,1-t)); if(t<1) requestAnimationFrame(fade); else setTimeout(()=>{laserActive=false; spawnLineWithFlies()},120)})();}
+function handleIncorrect(){ missStreak+=1; score=Math.max(0,score-1); messageEl.style.color='var(--bad)'; messageEl.textContent='❌ Try again'; updateUI(); if(missStreak>=3){const txt=equationToString(currentLine); messageEl.style.color='var(--muted)'; messageEl.textContent=`Correct: ${txt}`; clearTimeout(window._rev); window._rev=setTimeout(()=>{spawnLineWithFlies(); messageEl.textContent=''},1400);}}
+
+// submit
+function submitEquation(){const text=eqInput.value.trim(); if(!text) return; const parsed=parseEquation(text); if(!parsed){messageEl.style.color='#d97706'; messageEl.textContent='Invalid format — use y=mx+b or x=c or y=c'; return;} if(isCorrect(parsed)) handleCorrect(); else handleIncorrect(); eqInput.value=''; eqInput.focus();}
+
+// spawn line
+function spawnLineWithFlies(){currentLine=generateRandomLine(); flies=[]; if(currentLine.type==='slope'||currentLine.type==='horizontal'){let base=minX-(FLY_SPACING*(FLIES_PER_LINE-1)); for(let i=0;i<FLIES_PER_LINE;i++) flies.push({param:base+i*FLY_SPACING,alive:true,fade:1})} else {let base=minY-(FLY_SPACING*(FLIES_PER_LINE-1)); for(let i=0;i<FLIES_PER_LINE;i++) flies.push({param:base+i*FLY_SPACING,alive:true,fade:1})} missStreak=0; updateUI();}
+spawnLineWithFlies();
+// PART2: rendering, particles, loop, input wiring, start handling (compact)
+function drawGrid(){
+  // background
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,W,H);
+  // gridlines (dimmed white ~70%)
+  ctx.strokeStyle='rgba(255,255,255,0.7)'; ctx.lineWidth=1;
+  for(let x=minX;x<=maxX;x++){const [cx,]=toCanvas(x,0); ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,H); ctx.stroke();}
+  for(let y=minY;y<=maxY;y++){const [,cy]=toCanvas(0,y); ctx.beginPath(); ctx.moveTo(0,cy); ctx.lineTo(W,cy); ctx.stroke();}
+  // axes brighter + glow
+  ctx.strokeStyle='rgba(255,255,255,0.98)'; ctx.lineWidth=2;
+  const [,cy0]=toCanvas(0,0); ctx.beginPath(); ctx.moveTo(0,cy0); ctx.lineTo(W,cy0); ctx.stroke();
+  const [cx0,]=toCanvas(0,0); ctx.beginPath(); ctx.moveTo(cx0,0); ctx.lineTo(cx0,H); ctx.stroke();
+  // labels
+  ctx.fillStyle='rgba(255,255,255,0.95)'; ctx.font='12px system-ui, Arial';
+  for(let x=minX;x<=maxX;x++){const [cx,cy]=toCanvas(x,0); ctx.fillText(String(x),cx+4,cy+4);}
+  for(let y=minY;y<=maxY;y++){ if(y===0) continue; const [cx,cy]=toCanvas(0,y); ctx.fillText(String(y),cx+4,cy+4);}
+}
+
+function drawHintLine(line){
+  if(!line) return;
+  ctx.save();
+  ctx.strokeStyle='rgba(255,255,255,0.12)'; ctx.lineWidth=2; ctx.beginPath();
+  if(line.type==='slope'){const [sx,sy]=toCanvas(minX,line.m*minX+line.b); const [ex,ey]=toCanvas(maxX,line.m*maxX+line.b); ctx.moveTo(sx,sy); ctx.lineTo(ex,ey);}
+  else if(line.type==='vertical'){const [xC,y1]=toCanvas(line.c,minY); const [xC2,y2]=toCanvas(line.c,maxY); ctx.moveTo(xC,y1); ctx.lineTo(xC2,y2);}
+  else {const [x1,yC]=toCanvas(minX,line.c); const [x2,yC2]=toCanvas(maxX,line.c); ctx.moveTo(x1,yC); ctx.lineTo(x2,yC2);}
+  ctx.stroke(); ctx.restore();
+}
+
+function drawButterflyAt(fx,fy,fade=1){
+  const [cx,cy]=toCanvas(fx,fy);
+  // spawn small trail particle occasionally
+  if(Math.random()<0.28) particles.push({x:cx+(Math.random()*6-3), y:cy+(Math.random()*6-3), t:0, life:0.5+Math.random()*0.6, r:5+Math.random()*4, alpha:0.6});
+  ctx.save(); ctx.globalAlpha=fade;
+  const bob=Math.sin((performance.now()/240)+fx*2)*1.6; ctx.translate(cx,cy+bob);
+  const img = wingToggle ? imgUp : imgDown;
+  const drawW=56, drawH=36;
+  ctx.drawImage(img,-drawW/2,-drawH/2,drawW,drawH);
+  ctx.restore();
+}
+
+function drawParticles(dt){
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i]; p.t+=dt;
+    if(p.t>=p.life){particles.splice(i,1); continue;}
+    const a = p.alpha * (1 - p.t/p.life);
+    ctx.save(); ctx.globalAlpha=a;
+    const g = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,p.r);
+    g.addColorStop(0,'rgba(255,230,140,0.95)'); g.addColorStop(1,'rgba(255,200,80,0)');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); ctx.restore();
+  }
+}
+
+function drawLaser(line){
+  if(!line) return;
+  ctx.save();
+  ctx.strokeStyle='rgba(126,245,158,0.98)'; ctx.lineWidth=5; ctx.shadowBlur=18; ctx.shadowColor='rgba(126,245,158,0.6)'; ctx.beginPath();
+  if(line.type==='slope'){const [sx,sy]=toCanvas(minX,line.m*minX+line.b); const [ex,ey]=toCanvas(maxX,line.m*maxX+line.b); ctx.moveTo(sx,sy); ctx.lineTo(ex,ey);}
+  else if(line.type==='vertical'){const [xC,y1]=toCanvas(line.c,minY); const [xC2,y2]=toCanvas(line.c,maxY); ctx.moveTo(xC,y1); ctx.lineTo(xC2,y2);}
+  else {const [x1,yC]=toCanvas(minX,line.c); const [x2,yC2]=toCanvas(maxX,line.c); ctx.moveTo(x1,yC); ctx.lineTo(x2,yC2);}
+  ctx.stroke(); ctx.restore();
+}
+
+// animation loop
+let last=performance.now();
+function loop(now){
+  const dt=(now-last)/1000; last=now;
+  wingToggle = Math.floor(now/90)%2===0;
+  const speed=currentSpeed();
+  // advance flies
+  flies.forEach(f=>{
+    if(currentLine.type==='slope' || currentLine.type==='horizontal'){ if(f.alive) f.param+=speed*dt; if(f.param>maxX+2) f.param = minX - (FLY_SPACING*(FLIES_PER_LINE-1)) + (f.param-(maxX+2)); }
+    else { if(f.alive) f.param+=speed*dt; if(f.param>maxY+2) f.param = minY - (FLY_SPACING*(FLIES_PER_LINE-1)) + (f.param-(maxY+2)); }
+  });
+  // update particles (we update inside drawParticles)
+  // render
+  ctx.clearRect(0,0,W,H);
+  drawGrid();
+  drawHintLine(currentLine);
+  if(laserActive) { drawLaser(currentLine); const elapsed=performance.now()-laserStart; if(elapsed> LASER_MS_BASE * Math.min(1.6,1+(level-1)*0.12)) laserActive=false; }
+  // draw flies sorted by canvas Y
+  const drawList = flies.map(f=>{ let fx,fy; if(currentLine.type==='slope'){fx=f.param; fy=currentLine.m*fx+currentLine.b;} else if(currentLine.type==='vertical'){fx=currentLine.c; fy=f.param;} else {fx=f.param; fy=currentLine.c;} const [cx,cy]=toCanvas(fx,fy); return {f,fx,fy,cy}; }).sort((a,b)=>a.cy-b.cy);
+  drawList.forEach(item=> drawButterflyAt(item.fx,item.fy,item.f.fade));
+  drawParticles(dt);
+  requestAnimationFrame(loop);
+}
+
+// hook up input & start
+submitBtn.addEventListener('click', submitEquation);
+eqInput.addEventListener('keydown',e=>{ if(e.key==='Enter') submitEquation(); });
+startBtn.addEventListener('click', ()=>{ titleScreen.style.display='none'; gameWrap.style.display='block'; eqInput.focus(); try{ if(audioCtx){audioCtx.resume();} }catch(e){} });
+
+// focus gesture to allow audio
+eqInput.addEventListener('focus', ()=>{ if(!audioCtx){ try{ audioCtx=new (window.AudioContext||window.webkitAudioContext)(); audioCtx.suspend(); audioCtx.resume(); }catch(e){} }});
+
+// preload images minimal
+imgUp.onload = imgDown.onload = ()=>{ /* no-op */ };
+
+// final UI init and start loop
+updateUI();
+requestAnimationFrame(loop);
+</script></body></html>
